@@ -1,6 +1,6 @@
-@ProductsApi_HostAddress = http://localhost:5081
+@ProductsApi_HostAddress = http://localhost:5000
 
-GET {{ProductsApi_HostAddress}}/weatherforecast/
+GET {{ProductsApi_HostAddress}}/health/
 Accept: application/json
 
 ###
