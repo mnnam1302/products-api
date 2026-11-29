@@ -1,6 +1,22 @@
-@ProductsApi_HostAddress = http://localhost:5000
+@base = https://hhztkkywrf.execute-api.ap-southeast-2.amazonaws.com/dev
 
-GET {{ProductsApi_HostAddress}}/health/
-Accept: application/json
+### Health
+GET {{base}}/health
 
-###
+### Create product
+POST {{base}}/products
+Content-Type: application/json
+
+{ "name": "Mechanical Keyboard", "price": 49.90 }
+
+### Invalid product
+POST {{base}}/products
+Content-Type: application/json
+
+{ "name": "", "price": 0 }
+
+### Unknown id
+GET {{base}}/products/00000000-0000-0000-0000-000000000000
+
+### Unknown route
+GET {{base}}/does-not-exist
