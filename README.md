@@ -183,3 +183,17 @@ filter type = "platform.report" and ispresent(record.metrics.initDurationMs)
 - [ ] Phase 7 — Terraform (DoD 4)
 - [ ] Phase 8 — GitHub Actions CI/CD (DoD 5)
 - [ ] Phase 9 — Teardown, zero cost (DoD 6)
+
+
+## Decision: API Gateway stage throttling (dev)
+- **Values:** rate = 10 rps, burst = 20 (stage default */*). Load test skipped (lab); revisit before any real traffic.
+- **Inputs:** Lambda concurrency C = 400 (unreserved 400); API Gateway account limit 10000 rps / 5000 burst;
+  latency measured pessimistically (n=3, all first-hit after deploy): p50 ≈ 850 ms. Warm latency not measured.
+- **Capacity check:** even at 850 ms, 400 ÷ 0.85 ≈ 470 rps sustainable ≫ 10 rps. Burst 20 ≪ C 400,
+  so spikes get a clean 429 from the gateway, not Lambda throttling.
+- **Cost check:** worst-case abuse at 10 rps ≈ 0.86M requests/day ≈ $3–4/day; budget alert ($1) detects within hours.
+- **Traffic check:** expected < 5 rps sustained, spikes ≤ 20 (tests, parallel calls) → not throttled.
+- **Scope limits:** applies to all clients combined (no per-client fairness → usage plans if needed);
+  no per-route limits possible with /{proxy+} ANY.
+- **Not done:** reserved concurrency (optional; would be 20 = burst), load test.
+- **Revisit when:** real traffic data, per-client requirement, or a downstream dependency (DynamoDB) is added.
