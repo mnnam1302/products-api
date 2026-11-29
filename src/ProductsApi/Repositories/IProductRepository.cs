@@ -4,9 +4,9 @@ namespace ProductsApi.Repositories;
 
 public interface IProductRepository
 {
-    IReadOnlyCollection<Product> GetAll();
-    Product? Get(Guid id);
-    Product Add(ProductRequest request);
-    Product? Update(Guid id, ProductRequest request);
-    bool Delete(Guid id);
+    Task<IReadOnlyCollection<Product>> GetAllAsync(int limit, CancellationToken ct = default);
+    Task<Product?> GetAsync(Guid id, CancellationToken ct = default);
+    Task<Product> AddAsync(ProductRequest request, CancellationToken ct = default);
+    Task<Product?> UpdateAsync(Guid id, ProductRequest request, CancellationToken ct = default);
+    Task<bool> DeleteAsync(Guid id, CancellationToken ct = default);
 }
