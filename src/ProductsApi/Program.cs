@@ -1,3 +1,4 @@
+using ProductsApi;
 using ProductsApi.Models;
 using ProductsApi.Repositories;
 
@@ -22,8 +23,18 @@ builder.Services.AddSingleton<IProductRepository, InMemoryProductRepository>();
 
 var app = builder.Build();
 
+app.UseMiddleware<RequestLoggingMiddleware>();   // NEW: first, so it sees the final status code
 app.UseExceptionHandler();
 app.UseStatusCodePages();
+
+// NEW: failure drill endpoint, OFF unless explicitly enabled by configuration
+if (app.Configuration.GetValue<bool>("Features:EnableFailureEndpoint"))
+{
+    app.MapGet("/debug/boom", () =>
+    {
+        throw new InvalidOperationException("Simulated failure for the tracing drill");
+    });
+}
 
 # region Endpoints
 
