@@ -1,0 +1,19 @@
+{
+  "resource": "/{proxy+}",
+  "path": "/products",
+  "httpMethod": "POST",
+  "headers": { "Content-Type": "application/json" },
+  "multiValueHeaders": { "Content-Type": ["application/json"] },
+  "queryStringParameters": null,
+  "multiValueQueryStringParameters": null,
+  "pathParameters": { "proxy": "products" },
+  "requestContext": {
+    "resourcePath": "/{proxy+}",
+    "httpMethod": "POST", 
+    "path": "/dev/products", 
+    "requestId": "test-create-1",
+    "identity": { "sourceIp": "127.0.0.1" }
+  },
+  "body": "{\"name\":\"Mechanical Keyboard\",\"price\":49.90}",
+  "isBase64Encoded": false
+}
