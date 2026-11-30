@@ -60,6 +60,8 @@ if (app.Configuration.GetValue<bool>("Features:EnableFailureEndpoint"))
 
 # region Endpoints
 
+app.MapGet("/health", () => Results.Ok(new { status = "Product API is running" }));
+
 var products = app.MapGroup("/products");
 
 products.MapGet("/", async (IProductRepository repo, IConfiguration cfg, CancellationToken ct) =>

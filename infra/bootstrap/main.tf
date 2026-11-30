@@ -10,11 +10,11 @@ provider "aws" {
   region              = "ap-southeast-2"
   allowed_account_ids = ["283391396849"]
   default_tags {
-    tags = { 
-      Project = "shared", 
-      Owner = "kodi",
-      ManagedBy = "terraform", 
-      Stack = "bootstrap" 
+    tags = {
+      Project   = "shared",
+      Owner     = "kodi",
+      ManagedBy = "terraform",
+      Stack     = "bootstrap"
     }
   }
 }
