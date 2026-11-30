@@ -2,51 +2,80 @@
 
 ASP.NET Core Minimal API (.NET 10) on AWS Lambda (managed runtime `dotnet10`), exposed through
 API Gateway (REST, Lambda proxy integration), persisting to DynamoDB, configured via Parameter Store.
+Built by hand in the console (Phases 0–6), now being rebuilt as code with Terraform (Phase 7).
+
+> **Current state (2026-11-30):** the console-built service (dev) was torn down before Terraform.
+> Account-level resources are Terraform-managed. The service is rebuilt by Terraform in Phase 7B (new API id / URL).
 
 ## Environment
 | Item | Value |
 |---|---|
 | Account | 283391396849 (Free plan, Builder ID login) |
 | Region | ap-southeast-2 (Sydney) |
-| CLI profile | `lab` (`aws login --profile lab --region ap-southeast-2`) |
-| Invoke URL (dev) | https://hhztkkywrf.execute-api.ap-southeast-2.amazonaws.com/dev |
+| CLI / Terraform profile | `lab` (`aws login --profile lab --region ap-southeast-2`); `lab-tf` = credential_process fallback for Terraform |
+| Invoke URL (dev) | _rebuilt in 7B_ (old console API `hhztkkywrf` deleted) |
 
-## Architecture
+## Target architecture (rebuilt by Terraform in 7B)
 ```
 curl ──HTTPS──► API Gateway REST (Regional), stage dev, /{proxy+} ANY, throttle 10/20
                   │  access log ──► /aws/apigateway/products-api-dev-access
-                  │  execution log (ERROR) ──► API-Gateway-Execution-Logs_hhztkkywrf/dev
+                  │  execution log (ERROR) ──► API-Gateway-Execution-Logs_<api-id>/dev
                   └─ AWS_PROXY ──► Lambda products-api-dev-fn (handler: ProductsApi)
                                       │  init: GetParametersByPath /products-api/dev/ ──► Parameter Store (KMS aws/ssm)
                                       │  JSON logs ──► /aws/lambda/products-api-dev-fn
                                       └─ requests ──► DynamoDB products-api-dev-products (on-demand, PK id)
 ```
 
-## AWS resources (teardown inventory)
-| Resource | Name / ID | Phase | Notes |
+## Infrastructure as Code (Terraform)
+| Stack | Path | State | Contains |
 |---|---|---|---|
-| Budget | lab-monthly-guardrail | 0 | $5, credits excluded, alerts 20% / 100% / forecast 100%. **Keep** |
-| Log group | /aws/lambda/products-api-dev-fn | 2 | 7 days, Standard |
-| IAM role | products-api-dev-role | 2, 6 | Trust: lambda.amazonaws.com. Inline: `write-own-logs`, `products-data-access` |
-| Lambda | products-api-dev-fn | 2 | dotnet10, x86_64, 512 MB, 10 s, LogFormat JSON (app INFO, system INFO) |
-| Lambda env vars | Features__EnableFailureEndpoint=true · Products__TableName · ParameterStorePath | 4, 6 | **No secrets in env vars** |
-| REST API | products-api-dev-api (hhztkkywrf) | 3 | Regional, /{proxy+} ANY |
-| Lambda permission | resource policy on the function | 3 | apigateway.amazonaws.com, SourceArn = this API |
-| Stage | dev | 3–5 | Throttle **10/20** (justified), access logs ON, execution logs ERROR, data trace OFF |
-| Log group | /aws/apigateway/products-api-dev-access | 4 | 7 days |
-| Log group | API-Gateway-Execution-Logs_hhztkkywrf/dev | 4 | 7 days, pre-created |
-| IAM role | apigw-account-cloudwatch-role | 4 | **Account-level, shared**. Tag Project=shared |
-| API Gateway account setting | cloudwatchRoleArn | 4 | Points to the role above |
-| DynamoDB table | products-api-dev-products | 6 | On-demand, PK `id` (S), AWS-owned encryption, PITR off, deletion protection off (lab) |
-| SSM parameter | /products-api/dev/Products/MaxPageSize | 6 | String, `50` |
-| SSM parameter | /products-api/dev/Admin/ApiKey | 6 | SecureString, KMS `alias/aws/ssm` |
-| Logs Insights queries | folder `products-api` | 4 | Saved queries (free) |
+| bootstrap | `infra/bootstrap` | **local**, git-ignored | S3 state bucket `tfstate-283391396849-apse2` (versioned, AES256, TLS-only, private, 90-day noncurrent expiry, prevent_destroy) |
+| account | `infra/account` | `s3://tfstate-283391396849-apse2/account/terraform.tfstate` | Budget, API Gateway CloudWatch role + policy attachment, API Gateway account setting (**imported** from console) |
+| products-api dev | `infra/envs/dev` | `…/products-api/dev/terraform.tfstate` | _Phase 7B_ |
+| products-api prod | `infra/envs/prod` | `…/products-api/prod/terraform.tfstate` | _Phase 7C_ |
 
-Teardown (Phase 9): bottom-up. Keep the budget. Decide separately about the shared account role.
+Versions: Terraform `>= 1.11, < 2.0` (write-only args) · AWS provider `~> 6.0` · `.terraform.lock.hcl` committed.
+Guardrails: `allowed_account_ids` · `default_tags` (ManagedBy=terraform, Stack) · `prevent_destroy` on state bucket, budget, shared role · S3 native locking (`use_lockfile`).
+
+### Rules
+- `terraform plan -out tfplan` → review → `terraform apply tfplan` (never a bare `apply`).
+- Import plans must show **0 destroy / 0 replace**; after apply, `terraform plan` must show **No changes**.
+- Import blocks are migration code: remove after a clean apply; history lives in Git + this README.
+- Credentials via `$env:AWS_PROFILE` only — never in `.tf` files. Never commit `*.tfstate`, `tfplan`, `.terraform/`.
+
+### Run
+```powershell
+$env:AWS_PROFILE = "lab"            # or "lab-tf"
+cd infra/account
+terraform init
+terraform plan -out tfplan
+terraform apply tfplan
+```
+
+## AWS resources
+### Managed by Terraform now
+| Resource | Name | Stack | Notes |
+|---|---|---|---|
+| S3 bucket | tfstate-283391396849-apse2 | bootstrap | Terraform state for all stacks |
+| Budget | lab-monthly-guardrail | account | $5/month, metric UnblendedCost, **excludes Credit + Refund**, alerts 20% / 100% actual + 100% forecast |
+| IAM role | apigw-account-cloudwatch-role | account | Trust: apigateway.amazonaws.com; AmazonAPIGatewayPushToCloudWatchLogs. **Shared** by all REST APIs in the region |
+| API Gateway account setting | cloudwatchRoleArn | account | Singleton per account + region → lives only in the account stack |
+
+### Torn down 2026-11-30, rebuilt by Terraform in 7B
+| Resource | Name |
+|---|---|
+| REST API + stage dev | products-api-dev-api (new id) |
+| Lambda + invoke permission + env vars | products-api-dev-fn |
+| IAM role (+ inline policies) | products-api-dev-role |
+| DynamoDB table | products-api-dev-products |
+| SSM parameters | /products-api/dev/Products/MaxPageSize, /products-api/dev/Admin/ApiKey |
+| Log groups | /aws/lambda/products-api-dev-fn, /aws/apigateway/products-api-dev-access, API-Gateway-Execution-Logs_<api-id>/dev |
+
+Teardown script (console build): `infra/scripts/teardown-console-dev.ps1`. Logs Insights saved queries (folder `products-api`) were kept.
 
 ## Naming and tags
 - Name: `products-api-<env>-<thing>` · SSM path: `/products-api/<env>/<Section>/<Key>`
-- Tags: `Project=products-api` · `Env=dev` · `Owner=kodi` · `ManagedBy=console` (terraform from Phase 7)
+- Tags (via `default_tags`): `Project` · `Env` · `Owner=kodi` · `ManagedBy=terraform` · `Stack`
 - Shared, account-level resources: `Project=shared`
 
 ## Repository layout
@@ -57,68 +86,63 @@ Teardown (Phase 9): bottom-up. Keep the budget. Decide separately about the shar
 | `src/ProductsApi/Observability.cs` | Request-logging middleware + exception handler |
 | `events/` | Lambda proxy event payloads → `aws lambda invoke` (bypasses API Gateway) |
 | `tests/` | HTTP bodies + `.http` file → curl / Visual Studio via API Gateway |
+| `infra/` | Terraform stacks (bootstrap, account, modules, envs) + scripts |
 | `artifacts/` | Build output, git-ignored |
 
 ## Configuration
 | Key | Source | Example | Why there |
 |---|---|---|---|
 | `Products:TableName` | Lambda env var `Products__TableName` | products-api-dev-products | Infra wiring, not secret |
-| `ParameterStorePath` | Lambda env var | /products-api/dev/ | Tells the app where its config lives |
+| `ParameterStorePath` | Lambda env var | /products-api/dev/ | Where the app's config lives |
 | `Features:EnableFailureEndpoint` | Lambda env var | true (dev only) | Feature flag |
-| `Products:MaxPageSize` | Parameter Store (String) | 50 | Tunable, changeable without code change |
-| `Admin:ApiKey` | Parameter Store (SecureString) | *** | Secret: encrypted, IAM-scoped, never in env vars |
+| `Products:MaxPageSize` | Parameter Store (String) | 50 | Tunable without code change |
+| `Admin:ApiKey` | Parameter Store (SecureString) | *** | Secret: encrypted, IAM-scoped, never in env vars or Terraform state (`value_wo`) |
 
-Local dev (no AWS): no `Products:TableName` → in-memory repository; set `$env:Admin__ApiKey = "local-dev-key"`.
-Parameters load **once at init**: a changed value reaches warm environments only after they recycle.
+Local dev: no `Products:TableName` → in-memory repository; `$env:Admin__ApiKey = "local-dev-key"`.
+Parameters load once at init; changes reach warm environments only after they recycle.
 
-## Build and deploy (code only)
+## Build and test (valid again after 7B)
 ```powershell
 cd src/ProductsApi
 dotnet lambda package -c Release --framework net10.0 --function-architecture x86_64 -o ..\..\artifacts\products-api.zip
-cd ..\..
-aws lambda update-function-code --function-name products-api-dev-fn --zip-file fileb://artifacts/products-api.zip
-aws lambda wait function-updated --function-name products-api-dev-fn
-```
 
-## Test
-```powershell
-$apiId = "hhztkkywrf"
-$base  = "https://$apiId.execute-api.ap-southeast-2.amazonaws.com/dev"
-
+$base = "https://<api-id>.execute-api.ap-southeast-2.amazonaws.com/dev"
 curl.exe -i "$base/health"
 curl.exe -i -X POST "$base/products" -H "Content-Type: application/json" --data "@tests/product.json"
-curl.exe -i "$base/debug/boom"                                                 # failure drill (dev)
-
+curl.exe -i "$base/debug/boom"
 $key = aws ssm get-parameter --name /products-api/dev/Admin/ApiKey --with-decryption --query Parameter.Value --output text
-curl.exe -i -X DELETE "$base/products/<id>" -H "X-Admin-Key: $key"            # 204 / 404; without header 401
-aws dynamodb scan --table-name products-api-dev-products --select COUNT --query Count
+curl.exe -i -X DELETE "$base/products/<id>" -H "X-Admin-Key: $key"
 ```
 
 ## Decisions
 ### API Gateway: REST (not HTTP API)
-Mirrors the team stack (method settings, execution logs, usage plans available). Cost difference negligible at lab volume.
+Mirrors the team stack (method settings, execution logs, usage plans). Cost difference negligible at lab volume.
 
 ### Hosting: mono-lambda, executable handler, proxy integration
 ASP.NET Core routes; API Gateway forwards everything. Trade-off: no per-route throttling at the gateway.
 
-### Logging: Lambda native JSON format + ILambdaLogger (not Powertools, for now)
-One JSON producer (avoids double encoding). Revisit Powertools for Metrics/EMF or when its ASP.NET Core support is first-class.
+### Logging: Lambda native JSON + ILambdaLogger (not Powertools, for now)
+One JSON producer (no double encoding). Revisit for Metrics/EMF or first-class ASP.NET Core support.
 
 ### Throttling (dev): rate 10, burst 20
-- Inputs: Lambda concurrency C = 400; account 10000/5000; latency pessimistic p50 ≈ 850 ms (first hits).
-- Capacity: 400 ÷ 0.85 ≈ 470 rps ≫ 10. Burst 20 ≪ C → clean 429 at the gateway, not Lambda throttling.
+- Inputs: Lambda concurrency 400; account 10000/5000; latency pessimistic p50 ≈ 850 ms (first hits).
+- Capacity: 400 ÷ 0.85 ≈ 470 rps ≫ 10; burst 20 ≪ 400 → clean 429 at the gateway.
 - Cost: worst case 10 rps ≈ 0.86M req/day ≈ $3–4/day; budget alert detects within hours.
-- Traffic: expected < 5 rps, spikes ≤ 20.
-- Limits: all clients combined (no per-client fairness → usage plans); no per-route limits with /{proxy+}.
-- Load test skipped (lab). Revisit with real traffic, a per-client need, or new downstreams.
+- Traffic: expected < 5 rps, spikes ≤ 20. Limits: all clients combined; no per-route limits with /{proxy+}.
+- Load test skipped (lab). Revisit with real traffic, per-client needs, or new downstreams.
 
 ### State: DynamoDB (not in-memory, not RDS)
-In-memory = per execution environment, not durable (proved in Phase 3). RDS would need Lambda in a VPC (+ NAT or endpoints),
-connection management (RDS Proxy), and idle instance cost. DynamoDB: IAM auth, HTTPS API, no connection limits, pay per request.
-Trade-off: access-pattern modeling, no joins; list = Scan (lab only; production → Query + pagination).
+In-memory is per execution environment (proved in Phase 3). RDS needs VPC (+ NAT/endpoints), connection management, idle cost.
+DynamoDB: IAM auth, HTTPS API, no connection limits, pay per request. List = Scan (lab only → Query + pagination in prod).
 
 ### Configuration rule
-Wiring → env var (set by IaC). Tunables + secrets → Parameter Store (String / SecureString). Rotation needed → Secrets Manager.
+Wiring → env var (set by IaC). Tunables + secrets → Parameter Store. Rotation → Secrets Manager.
+
+### Terraform layout
+Directory per environment (not workspaces) → separate state, backend and variables per env; no "wrong workspace" applies.
+One module per deployable service; no wrapper modules around single resources.
+Terraform owns infrastructure; CI owns Lambda code versions (Phase 8) → `ignore_changes` on function code.
+Lab compromise: dev and prod share one account. Production: separate accounts, state buckets and deploy roles.
 
 ## Observability
 ### IDs map
@@ -128,7 +152,7 @@ Wiring → env var (set by IaC). Tunables + secrets → Parameter Store (String 
 | `x-amz-apigw-id` header | response | API Gateway | access log `extendedRequestId` |
 | `lambdaRequestId` | access log | Lambda | Lambda log `requestId` |
 | `X-Amzn-Trace-Id` (Root=1-...) | response | API Gateway | Lambda log `traceId` |
-| `requestId` in ProblemDetails body | response body | App (= x-amzn-RequestId) | same as header ___ (✅ if the support-ID fix is applied) |
+| `requestId` in ProblemDetails body | response body | App (= x-amzn-RequestId) | same as header (if the support-ID fix is applied) |
 
 ### Tracing runbook (failed request)
 1. Get `x-amzn-RequestId` (header or error body) + approximate time.
@@ -137,7 +161,7 @@ Wiring → env var (set by IaC). Tunables + secrets → Parameter Store (String 
    fields @timestamp, status, httpMethod, path, responseLatency, integrationLatency, integrationStatus, lambdaRequestId, errorType
    | filter requestId = "<x-amzn-RequestId>"
    ```
-   `errorType` filled → gateway problem. `errorType = "-"` and `integrationStatus = 500` → app problem, continue.
+   `errorType` filled → gateway problem. `errorType = "-"` and `integrationStatus = 500` → app problem.
 3. Logs Insights → `/aws/lambda/products-api-dev-fn`:
    ```
    fields @timestamp, level, message, errorType, errorMessage, stackTrace
@@ -173,8 +197,8 @@ filter type = "platform.report" and ispresent(record.metrics.initDurationMs)
 | 401 (DELETE) | App | Missing or wrong `X-Admin-Key` |
 | 403 Missing Authentication Token | API Gateway | Wrong path or stage, or not deployed |
 | 429 Too Many Requests | API Gateway | Throttling (`errorType = THROTTLED`, no lambdaRequestId) |
-| 500 with no Lambda log | API Gateway | Missing invoke permission |
-| 502 on every call after deploy | API Gateway / Lambda INIT | Init failure, e.g. `AccessDeniedException ssm:GetParametersByPath` |
+| 500 with no Lambda log | API Gateway | Missing invoke permission (`aws_lambda_permission` in Terraform) |
+| 502 on every call after deploy | Lambda INIT | Init failure, e.g. `AccessDeniedException ssm:GetParametersByPath` |
 | 504 | API Gateway | Integration timeout (29 s) |
 
 ## Measurements
@@ -194,7 +218,7 @@ filter type = "platform.report" and ispresent(record.metrics.initDurationMs)
 | | 8 GETs after 10 parallel POSTs |
 |---|---|
 | Phase 3 (in-memory) | different counts: ___ |
-| Phase 6 (DynamoDB) | identical: ___ (= DynamoDB Count ___) |
+| Phase 6 (DynamoDB) | identical: ___ |
 
 ### Drill result (Phase 4)
 | Item | Value |
@@ -205,18 +229,32 @@ filter type = "platform.report" and ispresent(record.metrics.initDurationMs)
 | Verdict | App error (integrationStatus 500, errorType "-") |
 
 ## Learnings
+### Lambda + API Gateway
 - Handler `ProductsApi` = executable assembly; ASP.NET Core routing picks the endpoint, not Lambda.
 - In-memory state is per execution environment → shared state must live outside (DynamoDB).
 - Console auto-creates the Lambda invoke permission; Terraform needs `aws_lambda_permission`.
 - API Gateway config needs a deployment; stage settings (logs, throttling) apply immediately.
-- One JSON log producer only; pre-create log groups with retention.
-- `Amazon.Lambda.Core.LogLevel` vs `Microsoft.Extensions.Logging.LogLevel` → using alias.
 - Init is billed; first-request JIT is part of user-visible cold start; never size from a few cold samples.
+- `Location` header includes `/dev`? ___
+
+### Code
+- One JSON log producer only; `Amazon.Lambda.Core.LogLevel` vs `Microsoft.Extensions.Logging.LogLevel` → using alias.
 - Repository interfaces that may do I/O must be async from day one.
 - Create AWS SDK clients once (singleton), never per request → connection + credential reuse.
-- Conditional writes (`attribute_exists` / `attribute_not_exists`) = atomic existence checks, correct 404s.
-- Required config should fail fast at INIT, not at the first request that needs it.
-- `Location` header includes `/dev`? ___
+- Conditional writes = atomic existence checks, correct 404s. Required config fails fast at INIT.
+
+### Operations
+- Pre-create log groups with retention; services otherwise create them as "Never expire".
+- Tag-based inventories miss **global** resources (IAM) and anything left **untagged** (products-api-dev-role had no tags).
+- Teardown order matters: API before log groups (else API Gateway recreates its log group); IAM inline policies before role.
+
+### Terraform (7A)
+- One directory = one root module = one state. Bootstrap (local state, run once) is separate from everything else.
+- `plan -generate-config-out` gives a **draft**: remove computed attributes (`id`, `arn`, `tags_all`…), defaults, per-resource `region`, duplicate tags; replace hard-coded IDs with references; add `prevent_destroy`.
+- Remove `managed_policy_arns` / `inline_policy` from generated roles when policies are managed by separate resources (exclusive-management conflicts).
+- Import blocks are migration code → remove after apply + clean plan.
+- **IaC caught a hidden misconfiguration:** the budget had no credit/refund filter (console change hadn't saved); Terraform added `filter_expression`.
+- AWS provider v6 has a per-resource `region` argument; don't hard-code it when it equals the provider region.
 
 ## Progress
 - [x] Phase 0 — Guardrails
@@ -226,6 +264,9 @@ filter type = "platform.report" and ispresent(record.metrics.initDurationMs)
 - [x] Phase 4 — Structured logging + tracing failures (DoD 2)
 - [x] Phase 5 — Throttling with justification (DoD 3)
 - [x] Phase 6 — DynamoDB + Parameter Store
-- [ ] Phase 7 — Terraform (DoD 4)
+- [x] Console build torn down (2026-11-30)
+- [x] Phase 7A — Terraform state bucket + account stack (imported)
+- [ ] Phase 7B — products-api module + dev environment
+- [ ] Phase 7C — prod environment, drift detection, reproducibility proof (DoD 4)
 - [ ] Phase 8 — GitHub Actions CI/CD (DoD 5)
 - [ ] Phase 9 — Teardown, zero cost (DoD 6)

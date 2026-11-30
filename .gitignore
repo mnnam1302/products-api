@@ -487,3 +487,10 @@ $RECYCLE.BIN/
 *.swp
 
 artifacts/
+
+# Terraform
+.terraform/
+*.tfstate
+*.tfstate.*
+tfplan
+crash.log
