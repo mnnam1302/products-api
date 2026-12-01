@@ -134,7 +134,8 @@ gh api repos/mnnam1302/products-api/actions/oidc/customization/sub
 
 Fix before the first push to `master`:
 
-- [ ] Apply the immutable-subject trust policy and `lambda:InvokeFunction` (code ready in `infra/`).
+- [x] Apply the immutable-subject trust policy and `lambda:InvokeFunction` (applied 2026-12-02; first run had failed at sign-in).
+- [x] Terraform ignores the alias `description` that CI writes (otherwise every plan after a deploy shows a change).
 - [ ] Test the new version **before** moving `live` (`aws lambda invoke` with `events/health.json`); add `curl --max-time`.
 - [ ] Limit the product `name` length in `Program.cs`: the API is anonymous and public.
 - [ ] Concurrency per deploy job, so a prod run waiting for approval does not block dev.

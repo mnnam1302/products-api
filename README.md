@@ -5,17 +5,22 @@ Terraform owns the infrastructure; GitHub Actions releases the code.
 
 ## Status (2026-12-02)
 
-**Phase 8 (CI/CD) in progress.** The pipeline has not run yet: see [open items](docs/ci-cd.md#open-items).
+**Paused in Phase 8.** The pipeline deployed dev and prod once (run 46707919103), then both were destroyed to save cost.
+Remaining work: [open items](docs/ci-cd.md#open-items).
 
-| Stack | Path | Resources | URL |
+| Stack | Path | Resources | Status |
 |---|---|---|---|
-| bootstrap | `infra/bootstrap` | 6 | Terraform state bucket (local state) |
-| account | `infra/account` | 5 | Budget, API Gateway logging, GitHub OIDC |
-| dev | `infra/envs/dev` | 21 | https://o4dl1juc60.execute-api.ap-southeast-2.amazonaws.com/dev |
-| prod | `infra/envs/prod` | 21 | https://ei69o86u3b.execute-api.ap-southeast-2.amazonaws.com/prod |
+| bootstrap | `infra/bootstrap` | 6 | ✅ Terraform state bucket (local state) |
+| account | `infra/account` | 5 | ✅ Budget, API Gateway logging, GitHub OIDC |
+| dev | `infra/envs/dev` | 0 of 21 | ⛔ Destroyed |
+| prod | `infra/envs/prod` | 0 of 21 | ⛔ Destroyed |
 
-- ⚠️ Don't share the URLs: `POST /products` is anonymous and has no size limit yet.
+**To resume:** [recreate](docs/runbook.md#create-or-recreate-an-environment) dev and prod, then refresh the GitHub
+variables ([CI/CD setup](docs/ci-cd.md#one-time-setup), step 3): the URLs change.
+Until then, a push that changes `src/**` starts a pipeline that fails at deploy.
+
 - ⚠️ Back up `infra/bootstrap/terraform.tfstate`: it exists only on this machine.
+- Free system backups of the prod table expire 2027-01-05 and 2027-01-06 (no cost).
 - Free plan: $198.71 credit, expires **2027-05-20**.
 
 ## Architecture

@@ -42,7 +42,7 @@ resource "aws_lambda_alias" "live" {
   function_version = aws_lambda_function.this.version # initial target only; CI moves it afterwards
 
   lifecycle {
-    ignore_changes = [function_version] # CI owns which version is live
+    ignore_changes = [function_version, description] # CI owns which version is live and records the release in description
   }
 }
 
