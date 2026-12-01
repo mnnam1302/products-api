@@ -6,6 +6,7 @@ resource "aws_lambda_function" "this" {
   architectures = [var.lambda_architecture]
   memory_size   = var.lambda_memory_mb
   timeout       = var.lambda_timeout_seconds
+  publish       = true # numbered versions for the "live" alias
 
   # Initial artifact only. After creation, CI owns code deployments (Phase 8).
   filename         = var.lambda_zip_path
@@ -38,7 +39,7 @@ resource "aws_lambda_function" "this" {
 resource "aws_lambda_alias" "live" {
   name             = "live"
   function_name    = aws_lambda_function.this.function_name
-  function_version = "$LATEST" # initial target only; the first CI deploy points it at a published version
+  function_version = aws_lambda_function.this.version # initial target only; CI moves it afterwards
 
   lifecycle {
     ignore_changes = [function_version] # CI owns which version is live
@@ -50,6 +51,7 @@ resource "aws_lambda_permission" "api_gateway" {
   statement_id  = "AllowInvokeFromThisApiStage"
   action        = "lambda:InvokeFunction"
   function_name = aws_lambda_function.this.function_name
+  qualifier     = aws_lambda_alias.live.name # API Gateway calls the alias, so grant on the alias
   principal     = "apigateway.amazonaws.com"
   source_arn    = "${aws_api_gateway_rest_api.this.execution_arn}/${var.env}/*" # this API, this stage only
 }

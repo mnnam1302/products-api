@@ -1,205 +1,87 @@
-# products-api — AWS Lambda + API Gateway lab
+# products-api
 
-ASP.NET Core Minimal API (.NET 10) on AWS Lambda behind API Gateway (REST), with DynamoDB and Parameter Store.
-All infrastructure is Terraform.
+ASP.NET Core Minimal API (.NET 10) on AWS Lambda behind API Gateway (REST), storing data in DynamoDB.
+Terraform owns the infrastructure; GitHub Actions releases the code.
 
-Decisions, runbooks, measurements and learnings: [docs/lab-notes.md](docs/lab-notes.md).
+## Status (2026-12-02)
 
-## Current status (2026-12-01)
+**Phase 8 (CI/CD) in progress.** The pipeline has not run yet: see [open items](docs/ci-cd.md#open-items).
 
-**Paused before Phase 8.** `dev` and `prod` are destroyed to avoid cost and public exposure.
-
-| Stack | Path | State file in S3 | Status |
+| Stack | Path | Resources | URL |
 |---|---|---|---|
-| bootstrap | `infra/bootstrap` | local file | ✅ Running: state bucket `tfstate-283391396849-apse2` |
-| account | `infra/account` | `account/terraform.tfstate` | ✅ Running: budget, API Gateway log role and account setting |
-| dev | `infra/envs/dev` | `products-api/dev/terraform.tfstate` | ⛔ Destroyed (rebuild: 18 resources) |
-| prod | `infra/envs/prod` | `products-api/prod/terraform.tfstate` | ⛔ Destroyed (rebuild: 18 resources) |
+| bootstrap | `infra/bootstrap` | 6 | Terraform state bucket (local state) |
+| account | `infra/account` | 5 | Budget, API Gateway logging, GitHub OIDC |
+| dev | `infra/envs/dev` | 21 | https://o4dl1juc60.execute-api.ap-southeast-2.amazonaws.com/dev |
+| prod | `infra/envs/prod` | 21 | https://ei69o86u3b.execute-api.ap-southeast-2.amazonaws.com/prod |
 
-- **Cost:** what remains should cost about $0. A free backup of the old prod table expires on 2027-01-05.
-- **Free plan:** $198.95 credit left, expires **2027-05-20**. AWS closes expired Free plan accounts unless upgraded (check the Billing console).
-- ⚠️ **Back up `infra/bootstrap/terraform.tfstate`.** It is git-ignored and exists only on your machine.
-
-## Prerequisites
-
-| Tool | Version / install |
-|---|---|
-| .NET SDK | 10 or later, with the ASP.NET Core 10 runtime |
-| Lambda tools | `dotnet tool install -g Amazon.Lambda.Tools` |
-| AWS CLI | v2 with `aws login` support |
-| Terraform | `>= 1.11, < 2.0` (last used: 1.17.2) |
-| Shell | Windows PowerShell, from the repo root |
-
-## Run locally (no AWS)
-
-```powershell
-dotnet run --project src/ProductsApi          # http://localhost:5000
-curl.exe -i http://localhost:5000/health      # run in a second terminal
-```
-Data is in memory, `/debug/boom` is on, and the admin key is `local-dev-key`.
-
-## Quick start on AWS
-
-### 1. Sign in
-```powershell
-aws login --profile lab --region ap-southeast-2
-$env:AWS_PROFILE = "lab"                      # fallback for Terraform: "lab-tf"
-$env:AWS_REGION  = "ap-southeast-2"
-aws sts get-caller-identity --query Account --output text      # 283391396849
-aws freetier get-account-plan-state --region us-east-1         # ACTIVE
-```
-
-### 2. Check the shared stack
-```powershell
-terraform -chdir=infra/account init
-terraform -chdir=infra/account plan                            # No changes
-```
-
-### 3. Build the package
-Required before **every** `plan`, including destroy.
-```powershell
-cd src\ProductsApi
-dotnet lambda package -c Release --framework net10.0 --function-architecture x86_64 -o ..\..\artifacts\products-api.zip
-cd ..\..
-```
-
-### 4. Create dev
-```powershell
-terraform -chdir=infra/envs/dev init
-terraform -chdir=infra/envs/dev plan -out tfplan               # 18 to add, 0 to change, 0 to destroy
-terraform -chdir=infra/envs/dev apply tfplan
-```
-The API id, URL and admin key are new each time, and the table starts empty.
-
-### 5. Smoke test
-```powershell
-$base = terraform -chdir=infra/envs/dev output -raw invoke_url
-curl.exe -i "$base/health"                                     # 200
-curl.exe -i -X POST "$base/products" -H "Content-Type: application/json" --data "@tests/product.json"   # 201
-$id  = "<id from the response>"
-$key = aws ssm get-parameter --name /products-api/dev/Admin/ApiKey --with-decryption --query Parameter.Value --output text
-curl.exe -i "$base/products/$id"                               # 200
-curl.exe -i -X DELETE "$base/products/$id"                     # 401
-curl.exe -i -X DELETE "$base/products/$id" -H "X-Admin-Key: $key"   # 204
-curl.exe -i "$base/debug/boom"                                 # 500
-```
-
-### 6. Create prod (only when needed)
-Repeat steps 4 and 5 with `envs/prod` and `/products-api/prod/`. In prod, `/debug/boom` returns **404**.
-
-## Daily work
-
-**Change infrastructure:** edit `.tf` → `plan -out tfplan` → review → `apply tfplan`.
-
-**Deploy code only** (Terraform ignores code changes):
-```powershell
-# build the package first (step 3)
-aws lambda update-function-code --function-name products-api-dev-fn --zip-file fileb://artifacts/products-api.zip --query CodeSha256
-aws lambda wait function-updated --function-name products-api-dev-fn
-```
-
-**Rules**
-- Never run a bare `terraform apply`. Stop on any unexpected destroy or replace.
-- Change resources through code, not the console.
-- Credentials come from `$env:AWS_PROFILE`, never from `.tf` files.
-- Never commit `*.tfstate`, `tfplan` or `.terraform/`. Always commit `.terraform.lock.hcl`.
-
-## Tear down
-
-Build the package first (step 3). Data is lost.
-
-**dev**
-```powershell
-terraform -chdir=infra/envs/dev plan -destroy -out tfplan      # 18 to destroy
-terraform -chdir=infra/envs/dev apply tfplan
-```
-
-**prod** (deletion protection needs two steps)
-1. In `infra/envs/prod/main.tf`, set `dynamodb_deletion_protection = false`.
-2. Disable protection:
-   ```powershell
-   terraform -chdir=infra/envs/prod plan -out tfplan           # 0 to add, 2 to change (table + same IAM policy), 0 to destroy
-   terraform -chdir=infra/envs/prod apply tfplan
-   ```
-3. Destroy:
-   ```powershell
-   terraform -chdir=infra/envs/prod plan -destroy -out tfplan  # 18 to destroy
-   terraform -chdir=infra/envs/prod apply tfplan
-   ```
-4. Set the value back to `true`. Never commit `false`.
-
-Keep `account` and `bootstrap`: they hold the budget alert and all state.
+- ⚠️ Don't share the URLs: `POST /products` is anonymous and has no size limit yet.
+- ⚠️ Back up `infra/bootstrap/terraform.tfstate`: it exists only on this machine.
+- Free plan: $198.71 credit, expires **2027-05-20**.
 
 ## Architecture
 
 ```
-client ─HTTPS─► API Gateway REST (stage <env>, /{proxy+} ANY, throttling)
-                  ├─ access log    ─► /aws/apigateway/products-api-<env>-access
-                  ├─ execution log ─► API-Gateway-Execution-Logs_<api-id>/<env>
-                  └─ AWS_PROXY ─► Lambda products-api-<env>-fn (dotnet10, x86_64, 512 MB, 10 s)
-                                    ├─ config at init ─► Parameter Store /products-api/<env>/
-                                    ├─ JSON logs      ─► /aws/lambda/products-api-<env>-fn
-                                    └─ data           ─► DynamoDB products-api-<env>-products
+client ─► API Gateway (stage <env>) ─► alias "live" ─► Lambda version N ─► DynamoDB
+               │                                           ├─► Parameter Store (config, admin key)
+               └─► access + execution logs                 └─► JSON logs
 ```
+
+| Owner | Owns |
+|---|---|
+| Terraform | All resources and their configuration |
+| CI | Lambda code, new versions, which version `live` points to |
 
 | Setting | dev | prod |
 |---|---|---|
 | Throttle rate / burst | 10 / 20 | 5 / 10 |
-| DynamoDB deletion protection + PITR | Off | On |
+| Deletion protection + PITR | Off | On |
 | Log retention | 7 days | 30 days |
 | `/debug/boom` | On | Off |
 
-## Configuration
+## Quick start
 
-| Key | Source |
+**Prerequisites:** .NET 10 SDK, `dotnet tool install -g Amazon.Lambda.Tools`, AWS CLI v2, Terraform `>= 1.11, < 2.0`, `gh`.
+
+**Locally** (in-memory data, admin key `local-dev-key`):
+```powershell
+dotnet run --project src/ProductsApi
+curl.exe -i http://localhost:5000/health
+```
+
+**On AWS:** [sign in](docs/runbook.md#sign-in-every-new-terminal) → [build](docs/runbook.md#build-the-package) →
+[create the environment](docs/runbook.md#create-or-recreate-an-environment) → [smoke test](docs/runbook.md#smoke-test).
+
+**Release code:** push to `master`. See [CI/CD](docs/ci-cd.md).
+
+## Rules
+
+- `plan -out tfplan` → review → `apply tfplan`. Never a bare `apply`.
+- Change AWS through code, not the console.
+- Credentials come from `$env:AWS_PROFILE` or OIDC. Never in files.
+- Never commit `*.tfstate`, `tfplan`, `.terraform/`. Always commit `.terraform.lock.hcl`.
+
+## Documentation
+
+| Doc | Read it to |
 |---|---|
-| `Products__TableName` | Lambda env var, set by Terraform (empty locally → in memory) |
-| `ParameterStorePath` | Lambda env var, set by Terraform |
-| `Features__EnableFailureEndpoint` | Lambda env var, set by Terraform |
-| `Products:MaxPageSize` | Parameter Store (String) |
-| `Admin:ApiKey` | Parameter Store (SecureString), generated by Terraform, not stored in state |
-
-Parameters load once at Lambda init. To rotate the admin key, increase `admin_api_key_version`.
+| [docs/ci-cd.md](docs/ci-cd.md) | Understand, set up or debug the pipeline |
+| [docs/runbook.md](docs/runbook.md) | Deploy by hand, roll back, recreate or tear down, fix common errors |
+| [docs/lab-notes.md](docs/lab-notes.md) | See decisions, tracing queries, measurements and learnings |
 
 ## Repository layout
 
-| Path | Purpose |
+| Path | Contents |
 |---|---|
-| `src/ProductsApi/` | `Program.cs` (endpoints), `Observability.cs` (logging), `Models/`, `Repositories/` |
-| `infra/modules/products-api/` | Service module used by both environments |
-| `infra/envs/dev`, `infra/envs/prod` | One root module and one state per environment |
-| `infra/account`, `infra/bootstrap` | Shared account resources, state bucket |
-| `infra/scripts/` | One-off console teardown (already used) |
-| `tests/`, `events/` | HTTP request bodies, Lambda event payloads |
-| `docs/` | Lab notes |
-| `artifacts/` | Build output (git-ignored) |
-
-Names are `products-api-<env>-*`. Tags come from `default_tags`: `Project`, `Env`, `Owner`, `ManagedBy`, `Stack`.
-
-## Troubleshooting
-
-| Symptom | Fix |
-|---|---|
-| `No valid credential sources found` | Run step 1 again in this terminal |
-| `filebase64sha256` fails: no such file | Build the package (step 3) |
-| `ResourceAlreadyExistsException` for a log group | `aws logs delete-log-group --log-group-name <name>`, then plan again |
-| `403 Missing Authentication Token` | Wrong path or stage |
-| `429 Too Many Requests` | Throttling: slow down |
-| `502` on every call | Lambda init failed: check `/aws/lambda/products-api-<env>-fn` |
-
-Request tracing and the full error table: [docs/lab-notes.md](docs/lab-notes.md).
+| `src/ProductsApi/` | API code |
+| `infra/modules/products-api/` | Service module, used by both environments |
+| `infra/envs/{dev,prod}/` | One root module and one state per environment |
+| `infra/account/`, `infra/bootstrap/` | Account-wide resources, state bucket |
+| `.github/` | Workflow and release script |
+| `tests/`, `events/` | HTTP request bodies, Lambda test events |
 
 ## Progress
 
-- [x] Phases 0–6: guardrails, API, Lambda, API Gateway, logging, throttling, DynamoDB (console)
-- [x] Phase 7: Terraform (state, account import, module, dev and prod, drift, reproducibility)
-- [ ] **Phase 8: GitHub Actions CI/CD** ← next
-- [ ] Phase 9: full teardown (`account`, `bootstrap`)
-
-### Starting Phase 8
-1. Run the quick start (create prod too if the pipeline deploys to it).
-2. First change: limit the product `name` length. The anonymous `POST` accepts very large items, which is a cost risk.
-3. Use GitHub OIDC to assume an AWS role. Store no access keys.
-4. Build the package before any `terraform plan` in CI.
-5. In each env folder, add Linux hashes: `terraform providers lock -platform=windows_amd64 -platform=linux_amd64`.
-6. CI deploys code with `update-function-code`; Terraform keeps owning infrastructure.
+- [x] Phases 0–6: API, Lambda, API Gateway, logging, throttling, DynamoDB (console)
+- [x] Phase 7: Terraform, dev and prod, drift and rebuild drills
+- [ ] **Phase 8: CI/CD** ← [open items](docs/ci-cd.md#open-items)
+- [ ] Phase 9: full teardown (remove `prevent_destroy` in `infra/account` first)

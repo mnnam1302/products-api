@@ -16,8 +16,9 @@ module "products_api" {
   enable_failure_endpoint = false
   log_retention_days      = 30
 
-  # CI/CD (Phase 8)
-  github_repository = "mnnam1302/products-api"
+  # CI/CD (Phase 8). Immutable subject format: owner@owner_id/repo@repo_id
+  # (gh api repos/mnnam1302/products-api/actions/oidc/customization/sub)
+  github_repository = "mnnam1302@127617029/products-api@1476666027"
 }
 
 output "invoke_url" { value = module.products_api.invoke_url }

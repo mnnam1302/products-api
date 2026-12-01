@@ -97,9 +97,9 @@ variable "enable_failure_endpoint" {
 
 variable "github_repository" {
   type        = string
-  description = "GitHub repo allowed to deploy, as owner/repo (case-sensitive)."
+  description = "GitHub repo allowed to deploy, exactly as it appears in the OIDC sub claim: owner/repo, or owner@id/repo@id when immutable subjects are on (case-sensitive)."
   validation {
     condition     = can(regex("^[^/]+/[^/]+$", var.github_repository))
-    error_message = "github_repository must look like owner/repo."
+    error_message = "github_repository must look like owner/repo or owner@id/repo@id."
   }
 }

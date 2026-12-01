@@ -1,0 +1,133 @@
+name: deploy
+
+on:
+  push:
+    branches: [master]
+    paths:
+      - "src/**"
+      - ".github/workflows/deploy.yml"
+      - ".github/scripts/deploy-lambda.sh"
+  pull_request:
+    branches: [master]
+    paths:
+      - "src/**"
+      - ".github/workflows/deploy.yml"
+      - ".github/scripts/deploy-lambda.sh"
+  workflow_dispatch:
+
+# Least privilege by default; deploy jobs add id-token: write for OIDC.
+permissions:
+  contents: read
+
+# Never run two deploys of the same branch at once, and never cancel one halfway.
+concurrency:
+  group: deploy-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  DOTNET_VERSION: "10.0.x"
+  ZIP_NAME: products-api.zip
+
+jobs:
+  build:
+    name: Build and package
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+
+      - uses: actions/setup-dotnet@v5
+        with:
+          dotnet-version: ${{ env.DOTNET_VERSION }}
+
+      - name: Install Amazon.Lambda.Tools
+        run: |
+          dotnet tool install --global Amazon.Lambda.Tools
+          echo "$HOME/.dotnet/tools" >> "$GITHUB_PATH"
+
+      - name: Restore and build
+        run: |
+          dotnet restore src/ProductsApi
+          dotnet build src/ProductsApi -c Release --no-restore
+
+      # Tests go here once a test project exists (see README backlog).
+
+      - name: Package Lambda zip
+        working-directory: src/ProductsApi
+        run: >
+          dotnet lambda package -c Release --framework net10.0 --function-architecture x86_64
+          -o "$GITHUB_WORKSPACE/artifacts/$ZIP_NAME"
+
+      - name: Record checksum
+        run: sha256sum "artifacts/$ZIP_NAME" | tee -a "$GITHUB_STEP_SUMMARY"
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: lambda-package
+          path: artifacts/${{ env.ZIP_NAME }}
+          retention-days: 7
+          if-no-files-found: error
+
+  deploy-dev:
+    name: Deploy to dev
+    needs: build
+    if: github.event_name != 'pull_request'
+    runs-on: ubuntu-latest
+    environment: dev
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@v6
+
+      - uses: actions/download-artifact@v8
+        with:
+          name: lambda-package
+          path: artifacts
+
+      - uses: aws-actions/configure-aws-credentials@v6
+        with:
+          role-to-assume: ${{ vars.AWS_ROLE_ARN }}
+          aws-region: ${{ vars.AWS_REGION }}
+          role-session-name: gha-dev-${{ github.run_id }}
+
+      - name: Show assumed identity
+        run: aws sts get-caller-identity --query Arn --output text
+
+      - name: Deploy, smoke test, roll back on failure
+        env:
+          FUNCTION_NAME: ${{ vars.FUNCTION_NAME }}
+          INVOKE_URL: ${{ vars.INVOKE_URL }}
+          ZIP_PATH: artifacts/${{ env.ZIP_NAME }}
+        run: bash .github/scripts/deploy-lambda.sh
+
+  deploy-prod:
+    name: Deploy to prod
+    needs: deploy-dev
+    runs-on: ubuntu-latest
+    environment: prod
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@v6
+
+      - uses: actions/download-artifact@v8
+        with:
+          name: lambda-package
+          path: artifacts
+
+      - uses: aws-actions/configure-aws-credentials@v6
+        with:
+          role-to-assume: ${{ vars.AWS_ROLE_ARN }}
+          aws-region: ${{ vars.AWS_REGION }}
+          role-session-name: gha-prod-${{ github.run_id }}
+
+      - name: Show assumed identity
+        run: aws sts get-caller-identity --query Arn --output text
+
+      - name: Deploy, smoke test, roll back on failure
+        env:
+          FUNCTION_NAME: ${{ vars.FUNCTION_NAME }}
+          INVOKE_URL: ${{ vars.INVOKE_URL }}
+          ZIP_PATH: artifacts/${{ env.ZIP_NAME }}
+        run: bash .github/scripts/deploy-lambda.sh

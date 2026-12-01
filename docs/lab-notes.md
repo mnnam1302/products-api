@@ -1,6 +1,6 @@
 # Lab notes (Phases 0-7)
 
-Decisions, runbooks, measurements and learnings. Setup and resume steps: [README](../README.md).
+Decisions, tracing queries, measurements and learnings. How to run things: [README](../README.md) and [runbook](runbook.md).
 
 ## Decisions
 ### API Gateway: REST (not HTTP API)

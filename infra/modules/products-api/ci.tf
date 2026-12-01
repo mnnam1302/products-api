@@ -30,7 +30,7 @@ resource "aws_iam_role" "ci_deploy" {
   max_session_duration = 3600
 }
 
-# WHAT the CI role may do: deploy code, publish versions, move the "live" alias. Nothing else.
+# WHAT the CI role may do: deploy code, publish versions, test a version, move the "live" alias. Nothing else.
 data "aws_iam_policy_document" "ci_deploy" {
   statement {
     sid = "DeployCodeAndMoveLiveAlias"
@@ -39,6 +39,7 @@ data "aws_iam_policy_document" "ci_deploy" {
       "lambda:GetFunctionConfiguration",
       "lambda:UpdateFunctionCode",
       "lambda:PublishVersion",
+      "lambda:InvokeFunction", # pre-release check of the new version, before the alias moves
       "lambda:ListVersionsByFunction",
       "lambda:GetAlias",
       "lambda:UpdateAlias",
