@@ -26,3 +26,11 @@ output "admin_api_key_parameter" {
   value       = aws_ssm_parameter.admin_api_key.name
   description = "Read with: aws ssm get-parameter --name <this> --with-decryption"
 }
+
+output "ci_deploy_role_arn" {
+  value = aws_iam_role.ci_deploy.arn
+}
+
+output "live_alias_name" {
+  value = aws_lambda_alias.live.name
+}

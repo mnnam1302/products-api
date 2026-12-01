@@ -24,7 +24,10 @@ resource "aws_api_gateway_integration" "proxy_lambda" {
   http_method             = aws_api_gateway_method.proxy_any.http_method
   type                    = "AWS_PROXY"
   integration_http_method = "POST" # Lambda is ALWAYS invoked with POST, whatever the client's method
-  uri                     = aws_lambda_function.this.invoke_arn
+  uri                     = aws_lambda_alias.live.invoke_arn
+
+  # Never point at the alias before API Gateway is allowed to invoke it.
+  depends_on = [aws_lambda_permission.api_gateway]
 }
 
 # A deployment is an immutable snapshot. Redeploy whenever the API shape changes.
@@ -36,6 +39,7 @@ resource "aws_api_gateway_deployment" "this" {
       aws_api_gateway_resource.proxy.id,
       aws_api_gateway_method.proxy_any.id,
       aws_api_gateway_integration.proxy_lambda.id,
+      aws_api_gateway_integration.proxy_lambda.uri,
     ]))
   }
 

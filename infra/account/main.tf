@@ -79,3 +79,16 @@ resource "aws_budgets_budget" "lab_guardrail" {
 
   lifecycle { prevent_destroy = true }
 }
+
+# --- CI: trust GitHub Actions' OIDC tokens (one per account) ---
+
+resource "aws_iam_openid_connect_provider" "github" {
+  url            = "https://token.actions.githubusercontent.com"
+  client_id_list = ["sts.amazonaws.com"]
+
+  lifecycle { prevent_destroy = true }
+}
+
+output "github_oidc_provider_arn" {
+  value = aws_iam_openid_connect_provider.github.arn
+}

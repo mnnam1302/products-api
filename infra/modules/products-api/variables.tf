@@ -92,3 +92,14 @@ variable "enable_failure_endpoint" {
   type        = bool
   description = "Exposes /debug/boom for tracing drills. Never true in prod."
 }
+
+# --- CI/CD (Phase 8) ---
+
+variable "github_repository" {
+  type        = string
+  description = "GitHub repo allowed to deploy, as owner/repo (case-sensitive)."
+  validation {
+    condition     = can(regex("^[^/]+/[^/]+$", var.github_repository))
+    error_message = "github_repository must look like owner/repo."
+  }
+}

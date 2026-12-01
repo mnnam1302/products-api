@@ -34,6 +34,17 @@ resource "aws_lambda_function" "this" {
   depends_on = [aws_iam_role_policy.write_own_logs, aws_iam_role_policy.data_access]
 }
 
+# Stable name that API Gateway calls. CI moves it between immutable versions.
+resource "aws_lambda_alias" "live" {
+  name             = "live"
+  function_name    = aws_lambda_function.this.function_name
+  function_version = "$LATEST" # initial target only; the first CI deploy points it at a published version
+
+  lifecycle {
+    ignore_changes = [function_version] # CI owns which version is live
+  }
+}
+
 # The second IAM direction: WHO may invoke this function. The console did this silently in Phase 3.
 resource "aws_lambda_permission" "api_gateway" {
   statement_id  = "AllowInvokeFromThisApiStage"
